@@ -1,62 +1,94 @@
 extends Node
-# Все звуки синтезируются при запуске, аудиофайлов в проекте нет.
-const RATE := 22050
+# Звук: эффекты, музыка, фон.
 var bank := {}
-var players: Array[AudioStreamPlayer] = []
+var voices: Array[AudioStreamPlayer] = []
 var next := 0
-var hum: AudioStreamPlayer
+var loops := {}
+var music: AudioStreamPlayer
+var song := ""
 
 func _ready() -> void:
-	bank["key"] = _tone([[1900.0, 0.012]], 0.10, 0.7)
-	bank["click"] = _tone([[900.0, 0.02]], 0.18, 0.4)
-	bank["ok"] = _tone([[520.0, 0.08], [780.0, 0.14]], 0.22, 0.0)
-	bank["err"] = _tone([[170.0, 0.12], [130.0, 0.16]], 0.28, 0.1)
-	bank["mail"] = _tone([[880.0, 0.09], [660.0, 0.09], [990.0, 0.2]], 0.2, 0.0)
-	bank["tick"] = _tone([[1200.0, 0.03]], 0.14, 0.0)
-	for i in 8:
+	for b in ["Sfx", "Music", "Ambient"]:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, b)
+	for i in 14:
 		var p := AudioStreamPlayer.new()
+		p.bus = "Sfx"
 		add_child(p)
-		players.append(p)
-	hum = AudioStreamPlayer.new()
-	hum.stream = _hum()
-	hum.volume_db = -30.0
-	add_child(hum)
-	hum.play()
+		voices.append(p)
+	music = AudioStreamPlayer.new()
+	music.bus = "Music"
+	add_child(music)
 
-func play(id: String) -> void:
-	var p := players[next]
-	next = (next + 1) % players.size()
-	p.stream = bank[id]
-	p.pitch_scale = randf_range(0.94, 1.06) if id == "key" else 1.0
+func stream(id: String) -> AudioStream:
+	if not bank.has(id):
+		var path := "res://audio/%s.ogg" % id
+		bank[id] = load(path) if ResourceLoader.exists(path) else null
+	return bank[id]
+
+func play(id: String, db := 0.0, pitch := 1.0) -> AudioStreamPlayer:
+	var s := stream(id)
+	if s == null:
+		return null
+	var p := voices[next]
+	next = (next + 1) % voices.size()
+	p.stream = s
+	p.volume_db = db
+	p.pitch_scale = pitch
 	p.play()
+	return p
 
-func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
-	var data := PackedByteArray()
-	data.resize(samples.size() * 2)
-	for i in samples.size():
-		data.encode_s16(i * 2, int(clampf(samples[i], -1.0, 1.0) * 32000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = RATE
-	w.data = data
-	return w
+func key() -> void:
+	play("key%d" % randi_range(1, 5), randf_range(-5, -1), randf_range(0.94, 1.06))
 
-func _tone(notes: Array, vol: float, noise: float) -> AudioStreamWAV:
-	var out := PackedFloat32Array()
-	for n in notes:
-		var count := int(n[1] * RATE)
-		for i in count:
-			var env := minf(1.0, i / 60.0) * pow(1.0 - float(i) / count, 1.5)
-			var s := sin(TAU * n[0] * i / RATE)
-			out.append(lerpf(s, randf_range(-1, 1), noise) * env * vol)
-	return _wav(out)
+func hdd() -> void:
+	play("hdd%d" % randi_range(1, 3), randf_range(-9, -4), randf_range(0.95, 1.05))
 
-func _hum() -> AudioStreamWAV:
-	var out := PackedFloat32Array()
-	for i in RATE * 2:
-		var t := float(i) / RATE
-		out.append(sin(TAU * 50 * t) * 0.5 + sin(TAU * 100 * t) * 0.3 + sin(TAU * 150 * t) * 0.12)
-	var w := _wav(out)
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = RATE * 2
-	return w
+# Зацикленный звук с плавной громкостью
+func loop(id: String, db: float, bus := "Ambient", fade := 0.6) -> AudioStreamPlayer:
+	if not loops.has(id):
+		var s := stream(id)
+		if s == null:
+			return null
+		s = s.duplicate()
+		s.loop = true
+		var p := AudioStreamPlayer.new()
+		p.stream = s
+		p.volume_db = -60
+		p.bus = bus
+		add_child(p)
+		loops[id] = p
+	var q: AudioStreamPlayer = loops[id]
+	if not q.playing:
+		q.volume_db = -50 if fade > 0 else db
+		q.play()
+	if fade > 0:
+		create_tween().tween_property(q, "volume_db", db, fade)
+	else:
+		q.volume_db = db
+	return q
+
+func unloop(id: String, fade := 0.4) -> void:
+	if loops.has(id) and loops[id].playing:
+		if fade <= 0:
+			loops[id].stop()
+			return
+		var q: AudioStreamPlayer = loops[id]
+		var tw := create_tween()
+		tw.tween_property(q, "volume_db", -60.0, fade)
+		tw.tween_callback(q.stop)
+
+func play_song(id: String, db := -9.0) -> void:
+	song = id
+	music.stop()
+	if id == "":
+		return
+	var s := stream("m_" + id)
+	if s:
+		s.loop = true
+		music.stream = s
+		music.volume_db = db
+		music.play()
+
+func set_bus(bus: String, v: float) -> void:
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(bus), linear_to_db(maxf(v, 0.0001)))
