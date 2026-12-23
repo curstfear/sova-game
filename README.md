@@ -4,7 +4,7 @@
 
 ## Запуск на Windows
 
-Скачай `Sova-windows.zip`, распакуй и открой `Sova.exe`. F11 включает полный экран.
+[Скачай Sova-windows.zip](https://github.com/curstfear/sova-game/raw/main/Sova-windows.zip), распакуй и открой `Sova.exe`. F11 включает полный экран.
 
 ## Исходники
 
